@@ -1,13 +1,41 @@
 import re
+import sys
 
 import chromadb
 import pandas as pd
+from chromadb.config import Settings
 from sentence_transformers import SentenceTransformer
 
 INPUT_PATH = "data/products_clean.csv"
 CHROMA_PATH = "data/chroma"
-COLLECTION_NAME = "products"
-MODEL_NAME = "all-MiniLM-L6-v2"
+DEFAULT_MODEL = "e5"
+# Cada modelo tiene su propia colección: los vectores de modelos distintos no son
+# comparables entre sí, y así los índices conviven.
+# Los modelos e5 exigen prefijos: "passage: " en los documentos y "query: " en las consultas.
+# min_similarity_*: pisos por defecto de /search y /recommend. La escala de similitud
+# cambia con cada modelo. Son pisos suaves (conservan ~98% de los resultados correctos de
+# la evaluación): umbrales más altos dejan listas vacías en consultas difíciles (ej. el
+# Dickies 874, o búsquedas en español, que puntúan más bajo). `multilingual` no se calibró.
+MODELS = {
+    "minilm": {
+        "name": "all-MiniLM-L6-v2",
+        "collection": "products",
+        "min_similarity_search": 0.40,
+        "min_similarity_recommend": 0.64,
+    },
+    "multilingual": {
+        "name": "paraphrase-multilingual-MiniLM-L12-v2",
+        "collection": "products_multilingual",
+    },
+    "e5": {
+        "name": "intfloat/multilingual-e5-small",
+        "collection": "products_e5",
+        "doc_prefix": "passage: ",
+        "query_prefix": "query: ",
+        "min_similarity_search": 0.82,
+        "min_similarity_recommend": 0.86,
+    },
+}
 
 STRING_METADATA = ["asin", "all_images", "product_url", "availability"]
 NUMERIC_METADATA = ["price_value", "rating_stars", "rating_count"]
@@ -41,29 +69,44 @@ def build_metadata(df: pd.DataFrame) -> list[dict]:
     return meta.to_dict(orient="records")
 
 
-def main():
+def load_model(model_key: str) -> SentenceTransformer:
+    model = SentenceTransformer(MODELS[model_key]["name"])
+    # El multilingüe trae 128 tokens por defecto; lo igualamos al de minilm (256)
+    # para que la comparación entre modelos sea justa.
+    model.max_seq_length = 256
+    return model
+
+
+def main(model_key: str = DEFAULT_MODEL):
+    if model_key not in MODELS:
+        raise SystemExit(f"Modelo desconocido '{model_key}'. Opciones: {', '.join(MODELS)}")
+    collection_name = MODELS[model_key]["collection"]
+
     df = pd.read_csv(INPUT_PATH)
     print(f"{len(df)} productos leídos de {INPUT_PATH}")
 
-    print(f"Cargando modelo {MODEL_NAME}...")
-    model = SentenceTransformer(MODEL_NAME)
+    print(f"Cargando modelo {MODELS[model_key]['name']}...")
+    model = load_model(model_key)
 
     print("Generando embeddings...")
+    doc_prefix = MODELS[model_key].get("doc_prefix", "")
     embeddings = model.encode(
-        df["text_for_embedding"].tolist(),
+        [doc_prefix + text for text in df["text_for_embedding"]],
         batch_size=32,
         normalize_embeddings=True,
         show_progress_bar=True,
     )
 
-    client = chromadb.PersistentClient(path=CHROMA_PATH)
+    client = chromadb.PersistentClient(
+        path=CHROMA_PATH, settings=Settings(anonymized_telemetry=False)
+    )
     # Recreamos la colección para poder re-ejecutar sin duplicados.
     try:
-        client.delete_collection(COLLECTION_NAME)
+        client.delete_collection(collection_name)
     except Exception:
         pass
     collection = client.create_collection(
-        name=COLLECTION_NAME, metadata={"hnsw:space": "cosine"}
+        name=collection_name, metadata={"hnsw:space": "cosine"}
     )
 
     collection.add(
@@ -72,8 +115,9 @@ def main():
         documents=df["title"].fillna("").tolist(),
         metadatas=build_metadata(df),
     )
-    print(f"{collection.count()} productos guardados en {CHROMA_PATH}")
+    print(f"{collection.count()} productos guardados en {CHROMA_PATH} ({collection_name})")
 
 
 if __name__ == "__main__":
-    main()
+    # Uso: python src/embed.py [minilm|multilingual|e5]
+    main(sys.argv[1] if len(sys.argv) > 1 else DEFAULT_MODEL)

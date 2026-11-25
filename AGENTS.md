@@ -39,6 +39,24 @@ API de búsqueda por similitud (FastAPI).
    `src/api.py`. Deduplica variantes (mismo título) y devuelve `similarity = 1 - distancia`.
 5. ⬜ Pendientes: `/search?q=` (texto libre), rerank por calidad (rating), README, tests.
 
+## Modelos de embeddings (evaluados)
+`src/embed.py` define `MODELS`; cada uno tiene su colección en Chroma (los vectores de
+modelos distintos no son comparables). Generar índice: `python src/embed.py <minilm|multilingual|e5>`;
+la API elige con `?model=`. **Default: `e5`** (`intfloat/multilingual-e5-small`, requiere
+prefijos `passage: ` / `query: `, ya incluidos). El catálogo está en inglés (Amazon US).
+
+Evaluación (16 consultas EN/ES con categoría de `breadcrumbs` como verdad + 150 productos):
+| | minilm | multilingual | e5 |
+|---|---|---|---|
+| P@10 búsqueda EN | 0.61 | 0.38 | **0.71** |
+| P@10 búsqueda ES | 0.14 | 0.17 | **0.48** |
+| recomendación, misma hoja+depto | 0.44 | 0.30 | **0.45** |
+Límites: pocas consultas armadas a mano; `text_for_embedding` incluye los breadcrumbs, lo que
+favorece la categoría (igual para los tres). La escala de similitud de e5 está comprimida
+(0.82–0.94): la cifra es poco informativa. Los pisos `min_similarity_*` por modelo son
+suaves a propósito: con umbrales más altos (p. ej. 0.89 en e5) el Dickies y las búsquedas
+en español quedaban con lista vacía.
+
 ## Calibración de similitud (hallazgos)
 - El rango de `similarity` depende de la categoría: polos 0.76–0.89, pantalón Dickies
   0.60–0.70. Un umbral absoluto alto no sirve para todos; `min_similarity=0.6` es solo un
