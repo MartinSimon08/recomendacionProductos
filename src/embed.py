@@ -29,6 +29,15 @@ def build_metadata(df: pd.DataFrame) -> list[dict]:
     for col in NUMERIC_METADATA:
         meta[col] = meta[col].apply(extract_number).fillna(0.0).astype(float)
     meta["price_value"] = meta["price_value"].round(2)
+    meta["rating_count"] = meta["rating_count"].astype(int)
+
+    # breadcrumbs: "Clothing, Shoes & Jewelry › Men › Clothing › ... › Polos"
+    # department = 2º nivel (Men/Women/Boys...). Las rutas completas se guardan
+    # para comparar categorías en la API (las hojas solas son inconsistentes).
+    meta["breadcrumbs"] = df["breadcrumbs"].fillna("").astype(str).values
+    meta["department"] = meta["breadcrumbs"].apply(
+        lambda b: (parts[1] if len(parts := [p.strip() for p in b.split("›")]) > 1 else "")
+    )
     return meta.to_dict(orient="records")
 
 

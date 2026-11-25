@@ -29,12 +29,25 @@ API de búsqueda por similitud (FastAPI).
    relevantes, limpia texto y genera `data/products_clean.csv` con columna
    `text_for_embedding` (combinación de title + brand_name + breadcrumbs + about_item +
    product_description + customer_review_summary).
-3. ⬜ `src/embed.py` — pendiente. Debe generar embeddings de `text_for_embedding` con
-   Sentence-BERT.
-4. ⬜ Carga de embeddings a ChromaDB (colección persistida, con metadata: asin,
-   price_value, rating_stars, rating_count, all_images, product_url, availability).
-5. ⬜ Endpoint `GET /recommend/{asin}` en `src/api.py` que busque los k vecinos más
-   cercanos en Chroma y devuelva los productos similares.
+3. ✅ `src/embed.py`: embeddings de `text_for_embedding` con `all-MiniLM-L6-v2`
+   (normalizados) y carga a ChromaDB en `data/chroma` (colección `products`, distancia
+   coseno, se recrea en cada corrida). Metadata: asin, price_value, rating_stars,
+   rating_count, all_images, product_url, availability, breadcrumbs, department.
+   `rating_stars`/`rating_count` vienen como texto ("4.6 out of 5 stars", "1,654 ratings")
+   y se parsean a número; sin dato queda en 0 (Chroma no admite nulos).
+4. ✅ Endpoint `GET /recommend/{asin}?k=5&min_similarity=0.6&same_category=false` en
+   `src/api.py`. Deduplica variantes (mismo título) y devuelve `similarity = 1 - distancia`.
+5. ⬜ Pendientes: `/search?q=` (texto libre), rerank por calidad (rating), README, tests.
+
+## Calibración de similitud (hallazgos)
+- El rango de `similarity` depende de la categoría: polos 0.76–0.89, pantalón Dickies
+  0.60–0.70. Un umbral absoluto alto no sirve para todos; `min_similarity=0.6` es solo un
+  piso de seguridad.
+- La similitud de texto mezcla tipos de producto por marca (ej. remera Dickies recomendada
+  para un pantalón Dickies) y ropa de niños con la de hombres. `same_category=true` lo
+  arregla: filtra por `department` en Chroma y exige un nivel de `breadcrumbs` en común
+  (las hojas solas son inconsistentes: el Dickies es `Uniforms, Work & Safety › ... › Pants`
+  y el resto `Clothing › Pants › Casual/Dress`).
 
 ## Columnas de `amazon/products.csv`
 El original tiene 34 columnas. Se descartaron 20 por ser ruido para este caso de uso
