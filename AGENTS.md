@@ -12,7 +12,8 @@ API de búsqueda por similitud (FastAPI).
   AlokTheDataGuy, licencia MIT, https://www.kaggle.com/datasets/lazylad99/amazon-e-commerce-product-and-review-dataset).
   `amazon/products.csv` tiene 728 productos y 34 columnas; es el dataset completo (la
   página lista 728 `asin` únicos y 6.54 MB entre los dos archivos), no un subset. También
-  hay `amazon/reviews.csv`, que **no se usa** todavía (podría sumar como ranking de calidad).
+  hay `amazon/reviews.csv` (6.327 reseñas de 700 productos, ~10 por producto): se resume por
+  producto en `preprocess.py` y se usa para mostrar reseñas y reordenar por calidad.
 - Se evaluó también un dataset de MeLi (MeLi Data Challenge 2020) pero se descartó: sus
   ítems solo tienen `title` corto (~51 caracteres promedio) sin descripción, insuficiente
   para embeddings de contenido. Era más apto para recomendación por comportamiento de
@@ -30,26 +31,39 @@ API de búsqueda por similitud (FastAPI).
 2. ✅ `src/preprocess.py`: lee `amazon/products.csv`, filtra de 34 a 14 columnas
    relevantes, limpia texto y genera `data/products_clean.csv` con columna
    `text_for_embedding` (combinación de title + brand_name + breadcrumbs + about_item +
-   product_description + customer_review_summary).
+   product_description + customer_review_summary). Además une un resumen de `reviews.csv`
+   por producto: review_count, review_positive (% de 4-5★), review_sentiment (promedio),
+   top_review/critical_review (+ título): la reseña positiva y la crítica con más votos
+   (`helpfulVoteCount`), recortadas a 300 caracteres. NO entran al embedding, solo a metadata.
 3. ✅ `src/embed.py`: embeddings de `text_for_embedding` con `intfloat/multilingual-e5-small`
    (normalizados) y carga a ChromaDB en `data/chroma` (colección `products_e5`, distancia
    coseno, se recrea en cada corrida). Metadata: asin, price_value, rating_stars,
-   rating_count, all_images, product_url, availability, breadcrumbs, department.
+   rating_count, all_images, product_url, availability, breadcrumbs, department y el resumen
+   de reseñas.
    `rating_stars`/`rating_count` vienen como texto ("4.6 out of 5 stars", "1,654 ratings")
    y se parsean a número; sin dato queda en 0 (Chroma no admite nulos).
 4. ✅ `src/api.py`: `GET /recommend/{asin}` (k, min_similarity, same_category, model) y
    `GET /search?q=` (texto libre). Deduplican variantes (mismo título) y devuelven
    `similarity = 1 - distancia`. `min_similarity` por defecto sale de `MODELS` (por modelo).
+   `rerank=true` (+ `rerank_weight`, default 0.05) reordena por similitud + peso*calidad y agrega
+   `score`; todo producto trae `quality` (0-1). La fórmula está en `src/ranking.py`: rating
+   bayesiano del catálogo (70%) + sentimiento de reseñas (30%), ambos corregidos por cantidad.
 5. ✅ `src/evaluate.py` (comparación reproducible de modelos) y `src/streamlit_app.py`
    (interfaz web, servicio `streamlit` en `localhost:8501`, consume la API; Streamlit 1.38.0:
    usar `use_column_width`, no `use_container_width`).
-6. **Decisión: el proyecto queda en inglés.** El catálogo es inglés y el español rinde menos
+6. ✅ `tests/` (pytest, 62 tests): API con un índice de juguete (vectores 2D a mano + modelo
+   falso, sin tocar `data/chroma` gracias a la variable `CHROMA_PATH`), `embed`, `preprocess` y
+   `ranking`. Correr: `docker compose exec api pip install -r requirements-dev.txt` y
+   `docker compose exec api python -m pytest` (el compose monta `tests/`; un contenedor creado
+   antes de ese cambio necesita `docker compose up -d` o `docker cp tests ...`). Se verificó que
+   los tests detectan errores rompiendo el código a propósito.
+7. **Decisión: el proyecto queda en inglés.** El catálogo es inglés y el español rinde menos
    de la mitad (30 tipos de producto, e5: 0.30 contra 0.69-0.74 en inglés; singular/plural no
    cambia nada en español). Se descartó traducir las consultas ES→EN (opus-mt local o LLM) por
    costo/complejidad; si se retoma, medirlo con las 30 consultas antes de activarlo.
    ⬜ Pendientes: búsqueda híbrida con palabras
    clave (consultas de marca como "nautica" devuelven relleno tras los 6 productos reales);
-   rerank por calidad (rating); tests. Un corte relativo contra el mejor resultado se probó
+   usar el texto de las reseñas en la búsqueda. Un corte relativo contra el mejor resultado se probó
    y no mejora en general (ES no cambia).
 
 ## Modelos de embeddings (evaluados)
@@ -72,6 +86,16 @@ favorece la categoría (igual para los modelos). La escala de similitud de e5 es
 (0.82–0.94): la cifra es poco informativa. Los pisos `min_similarity_*` por modelo son
 suaves a propósito: con umbrales más altos (p. ej. 0.89 en e5) el Dickies y las búsquedas
 en español quedaban con lista vacía.
+
+## Reseñas y reordenamiento (hallazgos)
+- `reviews.csv` es una muestra representativa: el promedio de sus estrellas se correlaciona 0.77
+  con `rating_stars` del catálogo (que sale de todas las calificaciones y es mejor para el
+  promedio). `sentiment_score` va de -1 a 1 (la página de Kaggle dice 0-1, es incorrecto), sube con
+  las estrellas (0.00 con 1★, 0.35 con 5★) pero por producto se correlaciona solo 0.31 con el rating.
+- No hay identificador de usuario en las reseñas: no hay filtrado colaborativo posible.
+- Peso del rerank medido con `evaluate.py --rerank-weights` (e5, búsqueda P@10 / calidad media):
+  0 → 0.706/0.667; 0.05 → 0.700/0.699; 0.10 → 0.675/0.721; 0.40 → 0.588/0.751. Se dejó 0.05, apagado
+  por defecto. La calidad no tiene verdad de referencia: solo se verifica que suba sin romper relevancia.
 
 ## Calibración de similitud (hallazgos)
 - El rango de `similarity` depende de la categoría: polos 0.76–0.89, pantalón Dickies
