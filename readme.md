@@ -39,7 +39,7 @@ Hace falta Docker.
 docker compose build
 docker compose up -d
 
-# limpia los datos y genera el índice (la primera vez descarga el modelo)
+# limpia los datos y genera el índice (la primera vez descarga el modelo, unos 470 MB, que queda guardado en un volumen)
 docker compose exec api python src/preprocess.py
 docker compose exec api python src/embed.py e5
 ```
