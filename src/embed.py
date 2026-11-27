@@ -27,8 +27,24 @@ MODELS = {
     },
 }
 
-STRING_METADATA = ["asin", "all_images", "product_url", "availability"]
-NUMERIC_METADATA = ["price_value", "rating_stars", "rating_count"]
+STRING_METADATA = [
+    "asin",
+    "all_images",
+    "product_url",
+    "availability",
+    "top_review_title",
+    "top_review",
+    "critical_review_title",
+    "critical_review",
+]
+NUMERIC_METADATA = [
+    "price_value",
+    "rating_stars",
+    "rating_count",
+    "review_count",
+    "review_positive",
+    "review_sentiment",
+]
 
 
 def extract_number(value) -> float:
@@ -41,13 +57,17 @@ def extract_number(value) -> float:
 
 def build_metadata(df: pd.DataFrame) -> list[dict]:
     # Chroma solo acepta str/int/float/bool y rechaza NaN: los rellenamos.
-    meta = df[STRING_METADATA + NUMERIC_METADATA].copy()
+    # Un products_clean.csv viejo, sin columnas de reseñas, se completa con vacíos.
+    meta = df.reindex(columns=STRING_METADATA + NUMERIC_METADATA).copy()
     for col in STRING_METADATA:
         meta[col] = meta[col].fillna("").astype(str)
     for col in NUMERIC_METADATA:
         meta[col] = meta[col].apply(extract_number).fillna(0.0).astype(float)
     meta["price_value"] = meta["price_value"].round(2)
     meta["rating_count"] = meta["rating_count"].astype(int)
+    meta["review_count"] = meta["review_count"].astype(int)
+    for col in ("review_positive", "review_sentiment"):
+        meta[col] = meta[col].round(3)
 
     # breadcrumbs: "Clothing, Shoes & Jewelry › Men › Clothing › ... › Polos"
     # department = 2º nivel (Men/Women/Boys...). Las rutas completas se guardan

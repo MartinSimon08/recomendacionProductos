@@ -53,6 +53,20 @@ def first_image(product: dict) -> str | None:
     return images[0] if images else None
 
 
+def show_reviews(product: dict):
+    """Reseña destacada y reseña crítica (las más útiles según los votos de Amazon)."""
+    top, critical = product.get("top_review"), product.get("critical_review")
+    if not (top or critical):
+        return
+    with st.expander("Ver reseñas"):
+        if top:
+            st.markdown(f"**A favor:** {product.get('top_review_title', '')}")
+            st.caption(top)
+        if critical:
+            st.markdown(f"**En contra:** {product.get('critical_review_title', '')}")
+            st.caption(critical)
+
+
 def show_card(product: dict, key: str, with_button: bool = True):
     image = first_image(product)
     if image:
@@ -68,8 +82,13 @@ def show_card(product: dict, key: str, with_button: bool = True):
         st.caption(" · ".join(details))
     if "similarity" in product:
         st.progress(min(max(product["similarity"], 0.0), 1.0), text=f"similitud {product['similarity']:.3f}")
+    if product.get("review_count"):
+        st.caption(
+            f"Reseñas: {product['review_count']} · {product['review_positive']:.0%} positivas"
+        )
     st.caption(product.get("breadcrumbs", "").replace("Clothing, Shoes & Jewelry › ", ""))
     st.markdown(f"[Ver en Amazon]({product['product_url']})")
+    show_reviews(product)
     if with_button and st.button("Ver similares", key=key):
         st.session_state["asin"] = product["asin"]
         st.rerun()
@@ -92,11 +111,18 @@ with st.sidebar:
         value=True,
         help="En 'Ver similares': solo productos del mismo departamento y categoría.",
     )
+    rerank = st.checkbox(
+        "Priorizar los mejor valorados",
+        help="Reordena los resultados sumando un bonus por rating y reseñas. "
+        "Puede subir productos un poco menos parecidos.",
+    )
     custom_floor = st.checkbox("Ajustar piso de similitud", help="Si no, se usa el del modelo.")
     min_similarity = st.slider("Piso de similitud", 0.0, 1.0, 0.5, 0.01) if custom_floor else None
     st.caption(f"API: {API_URL}")
 
 common = {"k": k}
+if rerank:
+    common["rerank"] = "true"
 if min_similarity is not None:
     common["min_similarity"] = min_similarity
 

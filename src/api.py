@@ -1,3 +1,4 @@
+import os
 from functools import lru_cache
 from typing import Literal
 
@@ -7,9 +8,14 @@ from fastapi import FastAPI, HTTPException, Query
 from sentence_transformers import SentenceTransformer
 
 from src.embed import DEFAULT_MODEL, MODELS, load_model
+from src.ranking import DEFAULT_RERANK_WEIGHT, quality, rerank_score
 
-CHROMA_PATH = "data/chroma"
+CHROMA_PATH = os.environ.get("CHROMA_PATH", "data/chroma")  # los tests usan otra ruta
 ModelKey = Literal["e5"]  # claves de embed.MODELS
+RERANK_DESCRIPTION = (
+    "Reordena los candidatos sumando un bonus por calidad (rating y reseñas). "
+    "Agrega el campo `score`."
+)
 
 app = FastAPI(title="Recomendacion de Productos")
 
@@ -47,8 +53,13 @@ def collect_results(
     exclude_asin: str | None = None,
     exclude_titles: set[str] | None = None,
     required_segments: set[str] | None = None,
+    rerank_weight: float | None = None,
 ) -> list[dict]:
-    """Filtra los candidatos de Chroma: umbral, variantes duplicadas y categoría."""
+    """Filtra los candidatos de Chroma: umbral, variantes duplicadas y categoría.
+
+    Con `rerank_weight`, entre los candidatos que pasan los filtros se reordena por
+    similitud + calidad (ranking.py) y se devuelven los k mejores. Sin él, se devuelven
+    los k más parecidos."""
     seen_titles = {t.strip().lower() for t in (exclude_titles or set())}
     collected = []
     for r_id, doc, meta, dist in zip(
@@ -68,14 +79,20 @@ def collect_results(
         ):
             continue
         seen_titles.add(title_key)
-        collected.append(format_product(r_id, doc, meta, similarity=similarity))
-        if len(collected) == k:
+        product = format_product(r_id, doc, meta, similarity=similarity)
+        if rerank_weight is not None:
+            product["score"] = round(rerank_score(similarity, meta, rerank_weight), 4)
+        collected.append(product)
+        if rerank_weight is None and len(collected) == k:
             break
+    if rerank_weight is not None:
+        collected.sort(key=lambda p: p["score"], reverse=True)
+        collected = collected[:k]
     return collected
 
 
 def format_product(asin: str, title: str, metadata: dict, similarity: float | None = None) -> dict:
-    product = {"asin": asin, "title": title, **metadata}
+    product = {"asin": asin, "title": title, **metadata, "quality": round(quality(metadata), 3)}
     if similarity is not None:
         product["similarity"] = round(similarity, 4)
     return product
@@ -97,6 +114,8 @@ def recommend(
         False, description="Solo productos de la misma categoría y departamento"
     ),
     model: ModelKey = Query(DEFAULT_MODEL, description="Modelo de embeddings / índice"),
+    rerank: bool = Query(False, description=RERANK_DESCRIPTION),
+    rerank_weight: float = Query(DEFAULT_RERANK_WEIGHT, ge=0.0, le=1.0),
 ):
     collection = get_collection(model)
     if min_similarity is None:
@@ -135,6 +154,7 @@ def recommend(
         exclude_asin=asin,
         exclude_titles={found["documents"][0]},
         required_segments=query_segments,
+        rerank_weight=rerank_weight if rerank else None,
     )
 
     return {
@@ -152,6 +172,8 @@ def search(
         None, ge=0.0, le=1.0, description="Piso de similitud; por defecto el del modelo"
     ),
     model: ModelKey = Query(DEFAULT_MODEL, description="Modelo de embeddings / índice"),
+    rerank: bool = Query(False, description=RERANK_DESCRIPTION),
+    rerank_weight: float = Query(DEFAULT_RERANK_WEIGHT, ge=0.0, le=1.0),
 ):
     collection = get_collection(model)
     if min_similarity is None:
@@ -168,5 +190,10 @@ def search(
     )
     return {
         "query": q,
-        "results": collect_results(results, k=k, min_similarity=min_similarity),
+        "results": collect_results(
+            results,
+            k=k,
+            min_similarity=min_similarity,
+            rerank_weight=rerank_weight if rerank else None,
+        ),
     }

@@ -10,7 +10,13 @@ Usa la categoría del catálogo (`breadcrumbs`) como "respuesta correcta":
 Uso (con la API levantada y los índices generados con embed.py):
     python src/evaluate.py                       # evalúa e5
     python src/evaluate.py --models e5 otro      # compara varios (si hay más de uno)
+    python src/evaluate.py --rerank-weights 0.02 0.05 0.1   # costo/beneficio de reordenar por calidad
     docker compose exec api python src/evaluate.py
+
+Reordenar por calidad (--rerank-weights): para cada peso mide cuánta relevancia se pierde
+(misma métrica de categoría) y cuánto sube la calidad media de lo que se devuelve. El peso
+0 es el orden por similitud, sin reordenar. La calidad no tiene "respuesta correcta" en los
+datos, así que solo se puede verificar que suba sin romper la relevancia.
 
 Limitaciones: pocas consultas armadas a mano, y `text_for_embedding` incluye los
 breadcrumbs, lo que favorece encontrar la categoría (igual para todos los modelos).
@@ -117,11 +123,51 @@ def evaluate_recommend(api_url: str, model: str, paths: dict, sample: list[str])
     }
 
 
+def evaluate_rerank(api_url: str, model: str, queries: list, paths: dict, sample: list[str],
+                    weights: list[float]) -> list[dict]:
+    """Relevancia y calidad media de los resultados, según el peso del reordenamiento."""
+    rows = []
+    for weight in [0.0] + weights:
+        extra = {"rerank": "true", "rerank_weight": weight} if weight > 0 else {}
+        search_precision, search_quality = [], []
+        for query in queries:  # solo inglés: es el idioma del catálogo
+            results = api_get(
+                api_url, "/search", q=query[0], k=SEARCH_K, model=model, min_similarity=0, **extra
+            )["results"]
+            search_precision.append(sum(query[2](r["asin"]) for r in results) / SEARCH_K)
+            search_quality.append(st.mean(r["quality"] for r in results))
+        leaf_hits, rec_quality = [], []
+        for asin in sample:
+            recs = api_get(
+                api_url, f"/recommend/{asin}", k=RECOMMEND_K, model=model, min_similarity=0, **extra
+            )["recommendations"]
+            source = paths[asin]
+            for rec in recs:
+                path = paths[rec["asin"]]
+                leaf_hits.append(len(path) > 1 and path[1] == source[1] and path[-1] == source[-1])
+            if recs:
+                rec_quality.append(st.mean(r["quality"] for r in recs))
+        rows.append(
+            {
+                "weight": weight,
+                "search_precision": st.mean(search_precision),
+                "search_quality": st.mean(search_quality),
+                "recommend_leaf": st.mean(leaf_hits),
+                "recommend_quality": st.mean(rec_quality),
+            }
+        )
+    return rows
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--api-url", default="http://localhost:8000")
     parser.add_argument("--models", nargs="+", default=["e5"])
     parser.add_argument("--sample", type=int, default=150, help="productos para recomendación")
+    parser.add_argument(
+        "--rerank-weights", nargs="+", type=float, default=None,
+        help="pesos a probar para reordenar por calidad (ej. 0.02 0.05 0.1)",
+    )
     args = parser.parse_args()
 
     paths = load_paths()
@@ -146,6 +192,20 @@ def main() -> None:
     print(f"{'modelo':14}{'misma hoja+dep':>16}{'mismo depto':>13}{'sim media top1':>16}")
     for m, r in recommend.items():
         print(f"{m:14}{r['leaf']:16.3f}{r['department']:13.3f}{r['top1']:16.3f}")
+
+    if args.rerank_weights:
+        model = args.models[0]
+        try:
+            rows = evaluate_rerank(args.api_url, model, queries, paths, sample, args.rerank_weights)
+        except urllib.error.HTTPError as error:
+            raise SystemExit(f"La API respondió {error.code}: {error.read().decode()[:200]}")
+        print(f"\n== REORDENAR POR CALIDAD ({model}): relevancia y calidad media de lo devuelto ==")
+        print(f"{'peso':>6}{'búsqueda P@10':>15}{'calidad':>9} |{'recom. misma hoja':>19}{'calidad':>9}")
+        for r in rows:
+            print(
+                f"{r['weight']:6.2f}{r['search_precision']:15.3f}{r['search_quality']:9.3f} |"
+                f"{r['recommend_leaf']:19.3f}{r['recommend_quality']:9.3f}"
+            )
 
 
 if __name__ == "__main__":
