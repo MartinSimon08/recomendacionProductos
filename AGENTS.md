@@ -8,9 +8,11 @@ Pipeline: texto de producto → embeddings (Sentence-BERT) → índice vectorial
 API de búsqueda por similitud (FastAPI).
 
 ## Stack y decisiones tomadas
-- **Dataset**: `amazon/products.csv` (728 productos, no 200k — el CSV descargado es un
-  subset chico, no la versión completa de Kaggle). También hay `amazon/reviews.csv`,
-  que **no se usa** en el MVP (podría sumar como filtro de calidad/ranking más adelante).
+- **Dataset**: "Amazon E-commerce Products & Reviews Dataset" de Kaggle (autor en la página:
+  AlokTheDataGuy, licencia MIT, https://www.kaggle.com/datasets/lazylad99/amazon-e-commerce-product-and-review-dataset).
+  `amazon/products.csv` tiene 728 productos y 34 columnas; es el dataset completo (la
+  página lista 728 `asin` únicos y 6.54 MB entre los dos archivos), no un subset. También
+  hay `amazon/reviews.csv`, que **no se usa** todavía (podría sumar como ranking de calidad).
 - Se evaluó también un dataset de MeLi (MeLi Data Challenge 2020) pero se descartó: sus
   ítems solo tienen `title` corto (~51 caracteres promedio) sin descripción, insuficiente
   para embeddings de contenido. Era más apto para recomendación por comportamiento de
@@ -29,30 +31,44 @@ API de búsqueda por similitud (FastAPI).
    relevantes, limpia texto y genera `data/products_clean.csv` con columna
    `text_for_embedding` (combinación de title + brand_name + breadcrumbs + about_item +
    product_description + customer_review_summary).
-3. ✅ `src/embed.py`: embeddings de `text_for_embedding` con `all-MiniLM-L6-v2`
-   (normalizados) y carga a ChromaDB en `data/chroma` (colección `products`, distancia
+3. ✅ `src/embed.py`: embeddings de `text_for_embedding` con `intfloat/multilingual-e5-small`
+   (normalizados) y carga a ChromaDB en `data/chroma` (colección `products_e5`, distancia
    coseno, se recrea en cada corrida). Metadata: asin, price_value, rating_stars,
    rating_count, all_images, product_url, availability, breadcrumbs, department.
    `rating_stars`/`rating_count` vienen como texto ("4.6 out of 5 stars", "1,654 ratings")
    y se parsean a número; sin dato queda en 0 (Chroma no admite nulos).
-4. ✅ Endpoint `GET /recommend/{asin}?k=5&min_similarity=0.6&same_category=false` en
-   `src/api.py`. Deduplica variantes (mismo título) y devuelve `similarity = 1 - distancia`.
-5. ⬜ Pendientes: `/search?q=` (texto libre), rerank por calidad (rating), README, tests.
+4. ✅ `src/api.py`: `GET /recommend/{asin}` (k, min_similarity, same_category, model) y
+   `GET /search?q=` (texto libre). Deduplican variantes (mismo título) y devuelven
+   `similarity = 1 - distancia`. `min_similarity` por defecto sale de `MODELS` (por modelo).
+5. ✅ `src/evaluate.py` (comparación reproducible de modelos) y `src/streamlit_app.py`
+   (interfaz web, servicio `streamlit` en `localhost:8501`, consume la API; Streamlit 1.38.0:
+   usar `use_column_width`, no `use_container_width`).
+6. **Decisión: el proyecto queda en inglés.** El catálogo es inglés y el español rinde menos
+   de la mitad (30 tipos de producto, e5: 0.30 contra 0.69-0.74 en inglés; singular/plural no
+   cambia nada en español). Se descartó traducir las consultas ES→EN (opus-mt local o LLM) por
+   costo/complejidad; si se retoma, medirlo con las 30 consultas antes de activarlo.
+   ⬜ Pendientes: búsqueda híbrida con palabras
+   clave (consultas de marca como "nautica" devuelven relleno tras los 6 productos reales);
+   rerank por calidad (rating); tests. Un corte relativo contra el mejor resultado se probó
+   y no mejora en general (ES no cambia).
 
 ## Modelos de embeddings (evaluados)
-`src/embed.py` define `MODELS`; cada uno tiene su colección en Chroma (los vectores de
-modelos distintos no son comparables). Generar índice: `python src/embed.py <minilm|multilingual|e5>`;
-la API elige con `?model=`. **Default: `e5`** (`intfloat/multilingual-e5-small`, requiere
+`src/embed.py` define `MODELS` (hoy solo `e5`); cada modelo tendría su colección en Chroma (los
+vectores de modelos distintos no son comparables). Generar índice: `python src/embed.py e5`.
+**Único modelo: `e5`** (`intfloat/multilingual-e5-small`, requiere
 prefijos `passage: ` / `query: `, ya incluidos). El catálogo está en inglés (Amazon US).
 
 Evaluación (16 consultas EN/ES con categoría de `breadcrumbs` como verdad + 150 productos):
-| | minilm | multilingual | e5 |
-|---|---|---|---|
-| P@10 búsqueda EN | 0.61 | 0.38 | **0.71** |
-| P@10 búsqueda ES | 0.14 | 0.17 | **0.48** |
-| recomendación, misma hoja+depto | 0.44 | 0.30 | **0.45** |
+| | minilm | e5 |
+|---|---|---|
+| P@10 búsqueda EN | 0.61 | **0.71** |
+| P@10 búsqueda ES | 0.14 | **0.48** |
+| recomendación, misma hoja+depto | 0.44 | **0.45** |
+Eliminados del proyecto (código, índice y pesos): `all-MiniLM-L6-v2` (columna minilm arriba) y
+`paraphrase-multilingual-MiniLM-L12-v2` (peor en todo: 0.38 / 0.17 / 0.30). Sus resultados quedan
+como justificación de la elección de e5.
 Límites: pocas consultas armadas a mano; `text_for_embedding` incluye los breadcrumbs, lo que
-favorece la categoría (igual para los tres). La escala de similitud de e5 está comprimida
+favorece la categoría (igual para los modelos). La escala de similitud de e5 está comprimida
 (0.82–0.94): la cifra es poco informativa. Los pisos `min_similarity_*` por modelo son
 suaves a propósito: con umbrales más altos (p. ej. 0.89 en e5) el Dickies y las búsquedas
 en español quedaban con lista vacía.
