@@ -13,20 +13,10 @@ DEFAULT_MODEL = "e5"
 # comparables entre sí, y así los índices conviven.
 # Los modelos e5 exigen prefijos: "passage: " en los documentos y "query: " en las consultas.
 # min_similarity_*: pisos por defecto de /search y /recommend. La escala de similitud
-# cambia con cada modelo. Son pisos suaves (conservan ~98% de los resultados correctos de
+# cambia con cada modelo (si se agrega otro, hay que calibrarlo). Son pisos suaves (conservan ~98% de los resultados correctos de
 # la evaluación): umbrales más altos dejan listas vacías en consultas difíciles (ej. el
-# Dickies 874, o búsquedas en español, que puntúan más bajo). `multilingual` no se calibró.
+# Dickies 874, o búsquedas en español, que puntúan más bajo).
 MODELS = {
-    "minilm": {
-        "name": "all-MiniLM-L6-v2",
-        "collection": "products",
-        "min_similarity_search": 0.40,
-        "min_similarity_recommend": 0.64,
-    },
-    "multilingual": {
-        "name": "paraphrase-multilingual-MiniLM-L12-v2",
-        "collection": "products_multilingual",
-    },
     "e5": {
         "name": "intfloat/multilingual-e5-small",
         "collection": "products_e5",
@@ -71,8 +61,7 @@ def build_metadata(df: pd.DataFrame) -> list[dict]:
 
 def load_model(model_key: str) -> SentenceTransformer:
     model = SentenceTransformer(MODELS[model_key]["name"])
-    # El multilingüe trae 128 tokens por defecto; lo igualamos al de minilm (256)
-    # para que la comparación entre modelos sea justa.
+    # Se limita el largo del texto a 256 tokens.
     model.max_seq_length = 256
     return model
 
@@ -119,5 +108,5 @@ def main(model_key: str = DEFAULT_MODEL):
 
 
 if __name__ == "__main__":
-    # Uso: python src/embed.py [minilm|multilingual|e5]
+    # Uso: python src/embed.py [e5]
     main(sys.argv[1] if len(sys.argv) > 1 else DEFAULT_MODEL)

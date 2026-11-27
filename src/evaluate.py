@@ -8,8 +8,8 @@ Usa la categoría del catálogo (`breadcrumbs`) como "respuesta correcta":
   por departamento.
 
 Uso (con la API levantada y los índices generados con embed.py):
-    python src/evaluate.py                       # los tres modelos
-    python src/evaluate.py --models e5 minilm    # solo algunos
+    python src/evaluate.py                       # evalúa e5
+    python src/evaluate.py --models e5 otro      # compara varios (si hay más de uno)
     docker compose exec api python src/evaluate.py
 
 Limitaciones: pocas consultas armadas a mano, y `text_for_embedding` incluye los
@@ -120,7 +120,7 @@ def evaluate_recommend(api_url: str, model: str, paths: dict, sample: list[str])
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--api-url", default="http://localhost:8000")
-    parser.add_argument("--models", nargs="+", default=["minilm", "multilingual", "e5"])
+    parser.add_argument("--models", nargs="+", default=["e5"])
     parser.add_argument("--sample", type=int, default=150, help="productos para recomendación")
     args = parser.parse_args()
 

@@ -9,7 +9,7 @@ from sentence_transformers import SentenceTransformer
 from src.embed import DEFAULT_MODEL, MODELS, load_model
 
 CHROMA_PATH = "data/chroma"
-ModelKey = Literal["minilm", "multilingual", "e5"]  # claves de embed.MODELS
+ModelKey = Literal["e5"]  # claves de embed.MODELS
 
 app = FastAPI(title="Recomendacion de Productos")
 
@@ -145,7 +145,7 @@ def recommend(
 
 @app.get("/search")
 def search(
-    q: str = Query(..., min_length=2, description="Texto libre, ej: running shoes"),
+    q: str = Query(..., min_length=2, description="Texto libre en inglés, ej: running shoes"),
     k: int = Query(5, ge=1, le=50),
     # Consulta corta vs. texto largo: la escala es distinta a la de /recommend.
     min_similarity: float | None = Query(
